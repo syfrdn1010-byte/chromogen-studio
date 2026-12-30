@@ -1,0 +1,103 @@
+{
+  "name": "chromogen-studio",
+  "productName": "Chromogen Studio",
+  "version": "1.0.0",
+  "description": "macOS Film-Emulation Photo Editor & Darkroom Suite with real-time WebGL2 shaders, 13 film stocks, per-effect brush masking, crystal refraction filters, and RAW/JPEG export.",
+  "main": "electron/main.cjs",
+  "author": "Chromogen Studio",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "dev:electron": "concurrently \"vite --port 5173\" \"wait-on http://localhost:5173 && electron .\"",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip",
+    "dist:mac:arm64": "npm run build && electron-builder --mac dmg zip --arm64",
+    "dist:mac:x64": "npm run build && electron-builder --mac dmg zip --x64",
+    "dist:mac:dir": "npm run build && electron-builder --mac dir"
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^35.0.2",
+    "electron-builder": "^25.1.8",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "com.chromogen.studio",
+    "productName": "Chromogen Studio",
+    "copyright": "Copyright © 2026 Chromogen Studio",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.photography",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "darkModeSupport": true,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Image Document",
+            "CFBundleTypeRole": "Editor",
+            "LSItemContentTypes": [
+              "public.jpeg",
+              "public.png",
+              "public.tiff",
+              "public.webp",
+              "com.adobe.raw-image"
+            ]
+          }
+        ]
+      }
+    },
+    "dmg": {
+      "title": "Chromogen Studio",
+      "backgroundColor": "#0d0d0f",
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "contents": [
+        {
+          "x": 140,
+          "y": 190
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}
