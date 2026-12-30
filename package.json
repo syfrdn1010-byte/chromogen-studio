@@ -1,7 +1,7 @@
 {
   "name": "chromogen-studio",
   "productName": "Chromogen Studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "macOS Film-Emulation Photo Editor & Darkroom Suite with real-time WebGL2 shaders, 13 film stocks, per-effect brush masking, crystal refraction filters, and RAW/JPEG export.",
   "main": "electron/main.cjs",
   "author": "Chromogen Studio",
