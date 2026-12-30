@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { ChromogenWebGLEngine } from '../engine/webglEngine';
+import { detectFaceAndSkin } from '../engine/faceSkinDetector';
 import { useEditorStore } from '../store/useEditorStore';
 import { ExportOptions } from '../types/editor';
 
@@ -24,16 +25,25 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const setSplitPos = useEditorStore((s) => s.setSplitPos);
   const brush = useEditorStore((s) => s.brush);
   const setBrush = useEditorStore((s) => s.setBrush);
+  const spotHealActive = useEditorStore((s) => s.spotHealActive);
+  const setSpotHealActive = useEditorStore((s) => s.setSpotHealActive);
+  const spotHealSize = useEditorStore((s) => s.spotHealSize);
+  const setSpotHealSize = useEditorStore((s) => s.setSpotHealSize);
+  const addBlemishSpot = useEditorStore((s) => s.addBlemishSpot);
   const updateEdits = useEditorStore((s) => s.updateEdits);
+  const showToast = useEditorStore((s) => s.showToast);
   const maskClearSignal = useEditorStore((s) => s.maskClearSignal);
   const maskInvertSignal = useEditorStore((s) => s.maskInvertSignal);
+  const detectFaceSignal = useEditorStore((s) => s.detectFaceSignal);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ChromogenWebGLEngine | null>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loadedImageRef = useRef<HTMLImageElement | null>(null);
   const isPaintingRef = useRef(false);
   const lastBrushPtRef = useRef<{ x: number; y: number } | null>(null);
   const draggingCrystalRef = useRef(false);
+  const draggingFaceRef = useRef(false);
   const draggingSplitRef = useRef(false);
 
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number; visible: boolean }>({
@@ -78,6 +88,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (!engineRef.current) return;
+      loadedImageRef.current = img;
       setImgDimensions({ w: img.naturalWidth, h: img.naturalHeight });
       engineRef.current.setImage(img, 1600);
 
@@ -98,6 +109,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     };
     img.src = activePhoto.dataUrl;
   }, [activePhoto.id, activePhoto.dataUrl]);
+
+  // Run offline Face & Skin Detection when triggered from RetouchPanel
+  useEffect(() => {
+    if (detectFaceSignal === 0 || !loadedImageRef.current) return;
+    const result = detectFaceAndSkin(loadedImageRef.current);
+    if (result.faces.length > 0) {
+      const f = result.faces[0];
+      updateEdits((d) => {
+        d.retouch.faceDetected = true;
+        d.retouch.faceRegion = { cx: f.cx, cy: f.cy, rx: f.rx, ry: f.ry };
+        d.retouch.showSkinMask = true;
+      });
+      showToast(`Face & skin detected (${Math.round(result.skinRatio * 100)}% skin coverage)`);
+    }
+  }, [detectFaceSignal]);
 
   // Handle mask clear signal
   useEffect(() => {
@@ -207,6 +233,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (spotHealActive && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) {
+        const normRadius = Math.max(0.008, Math.min(0.06, (spotHealSize / Math.max(rect.height, 1)) * 0.55));
+        addBlemishSpot({
+          id: `spot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          x: Number(nx.toFixed(4)),
+          y: Number(ny.toFixed(4)),
+          radius: Number(normRadius.toFixed(4)),
+        });
+      }
+      return;
+    }
     if (brush.active) {
       isPaintingRef.current = true;
       lastBrushPtRef.current = null;
@@ -238,6 +279,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           d.effects.crystalFilter.centerX = Math.round(cx);
           d.effects.crystalFilter.centerY = Math.round(cy);
         }, false);
+      } else if (draggingFaceRef.current) {
+        const cx = Math.max(0.08, Math.min(0.92, (e.clientX - rect.left) / rect.width));
+        const cy = Math.max(0.08, Math.min(0.92, (e.clientY - rect.top) / rect.height));
+        updateEdits((d) => {
+          d.retouch.faceRegion.cx = Number(cx.toFixed(3));
+          d.retouch.faceRegion.cy = Number(cy.toFixed(3));
+        }, false);
       } else if (draggingSplitRef.current) {
         setSplitPos((e.clientX - rect.left) / rect.width);
       }
@@ -248,6 +296,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     isPaintingRef.current = false;
     lastBrushPtRef.current = null;
     draggingCrystalRef.current = false;
+    draggingFaceRef.current = false;
     draggingSplitRef.current = false;
   };
 
@@ -358,12 +407,37 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         </div>
       )}
 
+      {/* Floating Spot Heal Top Toolbar */}
+      {spotHealActive && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 bg-[#16161a]/95 backdrop-blur-md border border-amber-400/40 rounded-full px-4 py-1.5 shadow-2xl">
+          <span className="text-[11px] font-semibold text-amber-300">Spot Heal (Click Acne)</span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-zinc-400">Size</span>
+            <input
+              type="range"
+              className="cg-slider !w-20"
+              min={10}
+              max={80}
+              value={spotHealSize}
+              onChange={(e) => setSpotHealSize(Number(e.target.value))}
+            />
+            <span className="text-[11px] tabular-nums text-zinc-300 w-8">{spotHealSize}px</span>
+          </div>
+          <button
+            onClick={() => setSpotHealActive(false)}
+            className="px-3 py-0.5 rounded-full text-[11px] font-semibold bg-amber-400 text-black hover:bg-amber-300"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
       {/* Main Canvas Wrapper */}
       <div
         className="relative flex items-center justify-center transition-transform duration-100 ease-out"
         style={{
           transform: `scale(${zoom})`,
-          cursor: brush.active ? 'none' : splitEnabled ? 'ew-resize' : 'default',
+          cursor: brush.active || spotHealActive ? 'none' : splitEnabled ? 'ew-resize' : 'default',
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -423,6 +497,48 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               </div>
             )}
 
+            {/* Interactive Face & Makeup Alignment Guides Overlay */}
+            {activePhoto.edits.retouch.showFaceGuides && !compareOriginal && (
+              <div className="absolute inset-0 pointer-events-none">
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-full">
+                  {(() => {
+                    const fr = activePhoto.edits.retouch.faceRegion;
+                    const cx = fr.cx * 100;
+                    const cy = fr.cy * 100;
+                    const rx = fr.rx * 100;
+                    const ry = fr.ry * 100;
+                    return (
+                      <g fill="none">
+                        <ellipse cx={cx} cy={cy} rx={rx} ry={ry} stroke="rgba(45,212,191,0.85)" strokeWidth="0.4" strokeDasharray="1.5 1" />
+                        {/* Eye guides */}
+                        <ellipse cx={cx - rx * 0.34} cy={cy - ry * 0.16} rx={rx * 0.18} ry={ry * 0.08} stroke="rgba(251,191,36,0.75)" strokeWidth="0.3" />
+                        <ellipse cx={cx + rx * 0.34} cy={cy - ry * 0.16} rx={rx * 0.18} ry={ry * 0.08} stroke="rgba(251,191,36,0.75)" strokeWidth="0.3" />
+                        {/* Cheek blush guides */}
+                        <circle cx={cx - rx * 0.52} cy={cy + ry * 0.1} r={rx * 0.22} stroke="rgba(244,114,182,0.7)" strokeWidth="0.3" strokeDasharray="1 1" />
+                        <circle cx={cx + rx * 0.52} cy={cy + ry * 0.1} r={rx * 0.22} stroke="rgba(244,114,182,0.7)" strokeWidth="0.3" strokeDasharray="1 1" />
+                        {/* Lip guide */}
+                        <ellipse cx={cx} cy={cy + ry * 0.42} rx={rx * 0.26} ry={ry * 0.11} stroke="rgba(244,63,94,0.85)" strokeWidth="0.35" />
+                      </g>
+                    );
+                  })()}
+                </svg>
+                <div
+                  className="pointer-events-auto absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-2 border-teal-300 bg-teal-400/20 hover:bg-teal-400/35 cursor-grab active:cursor-grabbing flex items-center justify-center shadow"
+                  style={{
+                    left: `${activePhoto.edits.retouch.faceRegion.cx * 100}%`,
+                    top: `${activePhoto.edits.retouch.faceRegion.cy * 100}%`,
+                  }}
+                  title="Drag to align Face & Makeup zone"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    draggingFaceRef.current = true;
+                  }}
+                >
+                  <div className="w-1.5 h-1.5 rounded-full bg-teal-300" />
+                </div>
+              </div>
+            )}
+
             {/* Interactive Crystal Filter Geometric Overlay (matching Chromogen video 00:09!) */}
             {showCrystalOverlay && (
               <div className="absolute inset-0 pointer-events-none">
@@ -458,17 +574,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               </div>
             )}
 
-            {/* Live Brush Circle Cursor */}
-            {brush.active && cursorPos.visible && (
+            {/* Live Brush / Spot Heal Circle Cursor */}
+            {(brush.active || spotHealActive) && cursorPos.visible && (
               <div
                 className="pointer-events-none absolute rounded-full border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.8)]"
                 style={{
-                  width: brush.size,
-                  height: brush.size,
-                  left: cursorPos.x - brush.size / 2,
-                  top: cursorPos.y - brush.size / 2,
-                  backgroundColor:
-                    brush.mode === 'erase' ? 'rgba(244,63,94,0.14)' : 'rgba(52,211,153,0.14)',
+                  width: spotHealActive ? spotHealSize : brush.size,
+                  height: spotHealActive ? spotHealSize : brush.size,
+                  left: cursorPos.x - (spotHealActive ? spotHealSize : brush.size) / 2,
+                  top: cursorPos.y - (spotHealActive ? spotHealSize : brush.size) / 2,
+                  backgroundColor: spotHealActive
+                    ? 'rgba(251,191,36,0.2)'
+                    : brush.mode === 'erase'
+                    ? 'rgba(244,63,94,0.14)'
+                    : 'rgba(52,211,153,0.14)',
                 }}
               />
             )}

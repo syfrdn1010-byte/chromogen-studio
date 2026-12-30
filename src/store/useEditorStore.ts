@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import {
+  BlemishSpot,
   BrushToolState,
   EditState,
   EffectId,
   InspectorTab,
   PhotoItem,
+  PresetModules,
+  SavedPreset,
 } from '../types/editor';
 import { cloneEdits, createDefaultEdits } from '../data/defaultEdits';
 import { getFilmStock } from '../data/filmStocks';
@@ -12,7 +15,174 @@ import tennisSample from '../assets/samples/tennis.jpg';
 import tokyoSample from '../assets/samples/tokyo.jpg';
 import terraceSample from '../assets/samples/terrace.jpg';
 
+const PRESETS_STORAGE_KEY = 'chromogen_studio_presets_v1';
+
+function buildBuiltInPresets(): SavedPreset[] {
+  const editorial = createDefaultEdits();
+  editorial.film.stockId = 'verel-400';
+  editorial.film.grain = 20;
+  editorial.film.halation = 22;
+  editorial.develop.highlights = -16;
+  editorial.develop.shadows = 14;
+  editorial.develop.vibrance = 10;
+  editorial.retouch.skinSmooth = 46;
+  editorial.retouch.texturePreserve = 62;
+  editorial.retouch.preserveMakeup = true;
+  editorial.retouch.preserveMakeupStrength = 88;
+  editorial.retouch.autoBlemish = 55;
+  editorial.retouch.evenSkinTone = 32;
+  editorial.retouch.underEyeBrighten = 28;
+  editorial.retouch.eyeClarity = 30;
+  editorial.retouch.lipstickColor = '#c94a58';
+  editorial.retouch.lipstickAmount = 32;
+  editorial.retouch.lipGloss = 28;
+  editorial.retouch.blushColor = '#e87a7a';
+  editorial.retouch.blushAmount = 24;
+  editorial.retouch.highlighterAmount = 25;
+
+  const cleanSkin = createDefaultEdits();
+  cleanSkin.retouch.skinSmooth = 38;
+  cleanSkin.retouch.texturePreserve = 68;
+  cleanSkin.retouch.preserveMakeup = true;
+  cleanSkin.retouch.preserveMakeupStrength = 92;
+  cleanSkin.retouch.autoBlemish = 64;
+  cleanSkin.retouch.evenSkinTone = 38;
+  cleanSkin.retouch.underEyeBrighten = 24;
+  cleanSkin.retouch.eyeClarity = 22;
+
+  const tennis = createDefaultEdits();
+  tennis.film.stockId = 'solia-200';
+  tennis.film.grain = 28;
+  tennis.film.halation = 38;
+  tennis.effects.motionBlur.enabled = true;
+  tennis.effects.motionBlur.type = 'linear';
+  tennis.effects.motionBlur.amount = 77;
+  tennis.effects.motionBlur.areaMode = 'background';
+  tennis.effects.crystalFilter.enabled = true;
+  tennis.effects.crystalFilter.shape = 'hexagon';
+  tennis.effects.crystalFilter.amount = 58;
+  tennis.effects.lightLeak.enabled = true;
+  tennis.effects.lightLeak.character = 'edge-fog';
+  tennis.effects.lightLeak.amount = 33;
+
+  const tokyo = createDefaultEdits();
+  tokyo.film.stockId = 'nocta-500t';
+  tokyo.film.halation = 70;
+  tokyo.effects.mistFilter.enabled = true;
+  tokyo.effects.mistFilter.amount = 36;
+  tokyo.effects.streakFilter.enabled = true;
+  tokyo.effects.streakFilter.amount = 30;
+
+  return [
+    {
+      id: 'builtin-editorial-beauty',
+      name: 'Editorial Beauty & Glow',
+      category: 'Portrait',
+      createdAt: 1700000000001,
+      isBuiltIn: true,
+      modules: { film: true, develop: true, color: false, effects: false, retouch: true },
+      edits: editorial,
+    },
+    {
+      id: 'builtin-clean-skin',
+      name: 'Natural Skin + Keep Makeup',
+      category: 'Makeup',
+      createdAt: 1700000000002,
+      isBuiltIn: true,
+      modules: { film: false, develop: false, color: false, effects: false, retouch: true },
+      edits: cleanSkin,
+    },
+    {
+      id: 'builtin-tennis-action',
+      name: 'Solia 200 Action (Video Look)',
+      category: 'Editorial',
+      createdAt: 1700000000003,
+      isBuiltIn: true,
+      modules: { film: true, develop: true, color: true, effects: true, retouch: false },
+      edits: tennis,
+    },
+    {
+      id: 'builtin-tokyo-500t',
+      name: 'Tokyo Night 500T Cine',
+      category: 'Film',
+      createdAt: 1700000000004,
+      isBuiltIn: true,
+      modules: { film: true, develop: true, color: true, effects: true, retouch: false },
+      edits: tokyo,
+    },
+  ];
+}
+
+function loadUserPresets(): SavedPreset[] {
+  const builtins = buildBuiltInPresets();
+  try {
+    const raw = localStorage.getItem(PRESETS_STORAGE_KEY);
+    if (!raw) return builtins;
+    const parsed = JSON.parse(raw) as SavedPreset[];
+    if (!Array.isArray(parsed)) return builtins;
+    const userOnly = parsed.filter((p) => !p.isBuiltIn);
+    return [...userOnly, ...builtins];
+  } catch {
+    return builtins;
+  }
+}
+
+function persistUserPresets(all: SavedPreset[]) {
+  try {
+    const userOnly = all.filter((p) => !p.isBuiltIn);
+    localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(userOnly));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function mergePresetIntoEdits(base: EditState, preset: SavedPreset): EditState {
+  const next = cloneEdits(base);
+  const src = cloneEdits(preset.edits);
+  if (preset.modules.film) next.film = src.film;
+  if (preset.modules.develop) next.develop = src.develop;
+  if (preset.modules.color) next.color = src.color;
+  if (preset.modules.effects) next.effects = src.effects;
+  if (preset.modules.retouch) {
+    // Preserve this specific photo's detected face box and manual blemish spots!
+    const keepFace = next.retouch.faceRegion;
+    const keepDetected = next.retouch.faceDetected;
+    const keepBlemishes = next.retouch.blemishes;
+    next.retouch = {
+      ...src.retouch,
+      faceRegion: keepFace,
+      faceDetected: keepDetected,
+      blemishes: keepBlemishes,
+      showSkinMask: false,
+      showFaceGuides: false,
+    };
+  }
+  return next;
+}
+
 const INITIAL_PHOTOS: PhotoItem[] = [
+  {
+    id: 'sample-terrace',
+    name: 'L1008420_Amalfi_Portrait.jpg',
+    dataUrl: terraceSample,
+    width: 1600,
+    height: 1200,
+    camera: 'Leica Q3',
+    lens: 'Summilux 28mm f/1.7',
+    iso: 100,
+    aperture: 'f/2.8',
+    shutter: '1/500s',
+    rating: 5,
+    flag: 'pick',
+    edits: (() => {
+      const e = createDefaultEdits();
+      e.film.stockId = 'aureon-100';
+      e.film.grain = 18;
+      e.film.halation = 20;
+      e.retouch.faceRegion = { cx: 0.505, cy: 0.225, rx: 0.065, ry: 0.105 };
+      return e;
+    })(),
+  },
   {
     id: 'sample-tennis',
     name: 'DSC04812_Court_Action.jpg',
@@ -26,7 +196,11 @@ const INITIAL_PHOTOS: PhotoItem[] = [
     shutter: '1/1600s',
     rating: 5,
     flag: 'pick',
-    edits: createDefaultEdits(),
+    edits: (() => {
+      const e = createDefaultEdits();
+      e.retouch.faceRegion = { cx: 0.43, cy: 0.255, rx: 0.085, ry: 0.095 };
+      return e;
+    })(),
   },
   {
     id: 'sample-tokyo',
@@ -49,35 +223,18 @@ const INITIAL_PHOTOS: PhotoItem[] = [
       return e;
     })(),
   },
-  {
-    id: 'sample-terrace',
-    name: 'L1008420_Amalfi_Terrace.jpg',
-    dataUrl: terraceSample,
-    width: 1600,
-    height: 1200,
-    camera: 'Leica Q3',
-    lens: 'Summilux 28mm f/1.7',
-    iso: 100,
-    aperture: 'f/2.8',
-    shutter: '1/500s',
-    rating: 5,
-    flag: 'none',
-    edits: (() => {
-      const e = createDefaultEdits();
-      e.film.stockId = 'aureon-100';
-      e.film.grain = 18;
-      e.film.halation = 20;
-      return e;
-    })(),
-  },
 ];
 
 interface EditorStore {
   photos: PhotoItem[];
   activePhotoId: string;
+  selectedPhotoIds: string[];
   activeTab: InspectorTab;
   selectedEffectId: EffectId | null;
   copiedEdits: EditState | null;
+
+  // Saved Presets
+  presets: SavedPreset[];
 
   // Undo / Redo per session
   history: EditState[];
@@ -95,15 +252,18 @@ interface EditorStore {
   showSettingsModal: boolean;
   toast: string | null;
 
-  // Brush Mask Tool
+  // Brush Mask & Spot Heal Tools
   brush: BrushToolState;
+  spotHealActive: boolean;
+  spotHealSize: number; // px (12..80)
   maskClearSignal: number;
   maskInvertSignal: number;
+  detectFaceSignal: number;
 
   // Selectors
   getActivePhoto: () => PhotoItem;
 
-  // Actions
+  // Photo & Tab Actions
   setActivePhoto: (id: string) => void;
   addPhotos: (items: PhotoItem[]) => void;
   setActiveTab: (tab: InspectorTab) => void;
@@ -119,6 +279,24 @@ interface EditorStore {
   pasteEdits: () => void;
   setRating: (id: string, rating: number) => void;
   setFlag: (id: string, flag: PhotoItem['flag']) => void;
+
+  // Retouch & Spot Heal Actions
+  setSpotHealActive: (active: boolean) => void;
+  setSpotHealSize: (size: number) => void;
+  addBlemishSpot: (spot: BlemishSpot) => void;
+  undoLastBlemish: () => void;
+  clearBlemishes: () => void;
+  triggerDetectFace: () => void;
+
+  // Presets & Batch Edit Actions
+  savePreset: (name: string, category: SavedPreset['category'], modules: PresetModules) => void;
+  deletePreset: (id: string) => void;
+  applyPresetToActive: (presetId: string) => void;
+  toggleSelectPhoto: (id: string) => void;
+  selectAllPhotos: () => void;
+  clearPhotoSelection: () => void;
+  applyPresetToBatch: (presetId: string, targetIds?: string[]) => void;
+  batchAutoDevelop: (targetIds?: string[]) => void;
 
   // UI & Viewport actions
   setZoom: (zoom: number) => void;
@@ -141,9 +319,12 @@ interface EditorStore {
 export const useEditorStore = create<EditorStore>((set, get) => ({
   photos: INITIAL_PHOTOS,
   activePhotoId: INITIAL_PHOTOS[0].id,
-  activeTab: 'effects',
+  selectedPhotoIds: [],
+  activeTab: 'retouch',
   selectedEffectId: null,
   copiedEdits: null,
+
+  presets: loadUserPresets(),
 
   history: [cloneEdits(INITIAL_PHOTOS[0].edits)],
   historyIndex: 0,
@@ -167,8 +348,11 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     opacity: 100,
     feather: 55,
   },
+  spotHealActive: false,
+  spotHealSize: 28,
   maskClearSignal: 0,
   maskInvertSignal: 0,
+  detectFaceSignal: 0,
 
   getActivePhoto: () => {
     const { photos, activePhotoId } = get();
@@ -183,6 +367,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
       history: [cloneEdits(photo.edits)],
       historyIndex: 0,
       brush: { ...get().brush, active: false, targetEffect: null },
+      spotHealActive: false,
     });
   },
 
@@ -191,7 +376,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     set((state) => ({
       photos: [...items, ...state.photos],
       activePhotoId: items[0].id,
-      activeTab: state.activeTab === 'library' ? 'film' : state.activeTab,
+      activeTab: state.activeTab === 'library' ? 'library' : state.activeTab,
       history: [cloneEdits(items[0].edits)],
       historyIndex: 0,
     }));
@@ -202,6 +387,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     set((state) => ({
       activeTab: tab,
       brush: tab !== 'effects' ? { ...state.brush, active: false, targetEffect: null } : state.brush,
+      spotHealActive: tab !== 'retouch' ? false : state.spotHealActive,
     })),
 
   setSelectedEffectId: (id) =>
@@ -244,10 +430,12 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
 
   resetEdits: () => {
     get().updateEdits((d) => {
+      const keepFace = d.retouch.faceRegion;
       const fresh = createDefaultEdits();
       fresh.film.stockId = 'neutral';
       fresh.film.grain = 0;
       fresh.film.halation = 0;
+      fresh.retouch.faceRegion = keepFace;
       Object.assign(d, fresh);
     });
     set((s) => ({ maskClearSignal: s.maskClearSignal + 1 }));
@@ -327,7 +515,11 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     const { copiedEdits } = get();
     if (!copiedEdits) return;
     get().updateEdits((d) => {
+      const keepFace = d.retouch.faceRegion;
+      const keepBlemishes = d.retouch.blemishes;
       Object.assign(d, cloneEdits(copiedEdits));
+      d.retouch.faceRegion = keepFace;
+      d.retouch.blemishes = keepBlemishes;
     });
     get().showToast('Pasted edit settings');
   },
@@ -341,6 +533,128 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     set((state) => ({
       photos: state.photos.map((p) => (p.id === id ? { ...p, flag } : p)),
     })),
+
+  // Retouch & Spot Heal
+  setSpotHealActive: (active) =>
+    set((s) => ({
+      spotHealActive: active,
+      brush: active ? { ...s.brush, active: false } : s.brush,
+    })),
+  setSpotHealSize: (size) => set({ spotHealSize: Math.max(10, Math.min(80, size)) }),
+  addBlemishSpot: (spot) => {
+    get().updateEdits((d) => {
+      if (d.retouch.blemishes.length >= 24) {
+        d.retouch.blemishes.shift();
+      }
+      d.retouch.blemishes.push(spot);
+    });
+  },
+  undoLastBlemish: () => {
+    get().updateEdits((d) => {
+      d.retouch.blemishes.pop();
+    });
+  },
+  clearBlemishes: () => {
+    get().updateEdits((d) => {
+      d.retouch.blemishes = [];
+    });
+    get().showToast('Cleared all blemish spots');
+  },
+  triggerDetectFace: () => set((s) => ({ detectFaceSignal: s.detectFaceSignal + 1 })),
+
+  // Presets & Batch Edit
+  savePreset: (name, category, modules) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const active = get().getActivePhoto();
+    const newPreset: SavedPreset = {
+      id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      category,
+      createdAt: Date.now(),
+      isBuiltIn: false,
+      modules,
+      edits: cloneEdits(active.edits),
+    };
+    const next = [newPreset, ...get().presets];
+    persistUserPresets(next);
+    set({ presets: next });
+    get().showToast(`Saved preset "${cleanName}"`);
+  },
+
+  deletePreset: (id) => {
+    const next = get().presets.filter((p) => p.id !== id || p.isBuiltIn);
+    persistUserPresets(next);
+    set({ presets: next });
+    get().showToast('Preset deleted');
+  },
+
+  applyPresetToActive: (presetId) => {
+    const preset = get().presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    get().updateEdits((d) => {
+      const merged = mergePresetIntoEdits(d, preset);
+      Object.assign(d, merged);
+    });
+    get().showToast(`Applied preset "${preset.name}"`);
+  },
+
+  toggleSelectPhoto: (id) =>
+    set((state) => {
+      const exists = state.selectedPhotoIds.includes(id);
+      return {
+        selectedPhotoIds: exists
+          ? state.selectedPhotoIds.filter((x) => x !== id)
+          : [...state.selectedPhotoIds, id],
+      };
+    }),
+
+  selectAllPhotos: () =>
+    set((state) => ({
+      selectedPhotoIds: state.photos.map((p) => p.id),
+    })),
+
+  clearPhotoSelection: () => set({ selectedPhotoIds: [] }),
+
+  applyPresetToBatch: (presetId, targetIds) => {
+    const { presets, selectedPhotoIds, photos, activePhotoId } = get();
+    const preset = presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    const ids = targetIds && targetIds.length ? targetIds : selectedPhotoIds;
+    if (!ids.length) return;
+
+    const idSet = new Set(ids);
+    const nextPhotos = photos.map((p) =>
+      idSet.has(p.id) ? { ...p, edits: mergePresetIntoEdits(p.edits, preset) } : p
+    );
+    const activeUpdated = nextPhotos.find((p) => p.id === activePhotoId);
+    set((state) => ({
+      photos: nextPhotos,
+      history: activeUpdated ? [...state.history.slice(0, state.historyIndex + 1), cloneEdits(activeUpdated.edits)].slice(-40) : state.history,
+      historyIndex: activeUpdated ? Math.min(39, state.historyIndex + 1) : state.historyIndex,
+    }));
+    get().showToast(`Batch applied "${preset.name}" to ${ids.length} photo${ids.length > 1 ? 's' : ''}`);
+  },
+
+  batchAutoDevelop: (targetIds) => {
+    const { selectedPhotoIds, photos } = get();
+    const ids = targetIds && targetIds.length ? targetIds : selectedPhotoIds;
+    if (!ids.length) return;
+    const idSet = new Set(ids);
+    const nextPhotos = photos.map((p) => {
+      if (!idSet.has(p.id)) return p;
+      const e = cloneEdits(p.edits);
+      e.develop.exposure = 0.15;
+      e.develop.contrast = 14;
+      e.develop.highlights = -20;
+      e.develop.shadows = 18;
+      e.develop.anchorBlackPoint = true;
+      e.develop.vibrance = 12;
+      return { ...p, edits: e };
+    });
+    set({ photos: nextPhotos });
+    get().showToast(`Auto Developed ${ids.length} selected photo${ids.length > 1 ? 's' : ''}`);
+  },
 
   setZoom: (zoom) => set({ zoom: Math.max(0.25, Math.min(4, zoom)) }),
   setCompareOriginal: (val) => set({ compareOriginal: val }),
@@ -356,10 +670,14 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     set({ toast: msg });
     setTimeout(() => {
       if (get().toast === msg) set({ toast: null });
-    }, 2600);
+    }, 2800);
   },
 
-  setBrush: (partial) => set((s) => ({ brush: { ...s.brush, ...partial } })),
+  setBrush: (partial) =>
+    set((s) => ({
+      brush: { ...s.brush, ...partial },
+      spotHealActive: partial.active ? false : s.spotHealActive,
+    })),
   triggerMaskClear: () => set((s) => ({ maskClearSignal: s.maskClearSignal + 1 })),
   triggerMaskInvert: () => set((s) => ({ maskInvertSignal: s.maskInvertSignal + 1 })),
 }));

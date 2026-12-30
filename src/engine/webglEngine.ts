@@ -16,6 +16,13 @@ function hslToRgbUnit(hDeg: number): [number, number, number] {
   return [1, 0, x];
 }
 
+function hexToRgbUnit(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [0.8, 0.3, 0.35];
+  const n = parseInt(clean, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
 function buildCurveLut(points: Array<{ x: number; y: number }>): Uint8Array {
   const sorted = [...points].sort((a, b) => a.x - b.x);
   const data = new Uint8Array(256 * 4);
@@ -383,6 +390,51 @@ export class ChromogenWebGLEngine {
     gl.uniform1f(u2('uVignetteMid'), fx.vignetting.midpoint / 100);
     gl.uniform1f(u2('uVignetteFeather'), fx.vignetting.feather / 100);
     gl.uniform1f(u2('uVhsScanlines'), fx.vhs.enabled ? fx.vhs.amount / 100 : 0);
+
+    // Face & Skin Retouch + Makeup Studio
+    const rt = edits.retouch;
+    gl.uniform1f(u2('uRetouchEnabled'), rt.enabled ? 1.0 : 0.0);
+    gl.uniform4f(
+      u2('uFaceRegion'),
+      rt.faceRegion.cx,
+      1.0 - rt.faceRegion.cy,
+      rt.faceRegion.rx,
+      rt.faceRegion.ry
+    );
+    gl.uniform1f(u2('uShowSkinMask'), rt.showSkinMask && !options.compareOriginal ? 1.0 : 0.0);
+    gl.uniform1f(u2('uSkinSmooth'), rt.skinSmooth / 100);
+    gl.uniform1f(u2('uTexturePreserve'), rt.texturePreserve / 100);
+    gl.uniform1f(u2('uPreserveMakeup'), rt.preserveMakeup ? rt.preserveMakeupStrength / 100 : 0.0);
+    gl.uniform1f(u2('uEvenSkinTone'), rt.evenSkinTone / 100);
+    gl.uniform1f(u2('uSkinWarmth'), rt.skinWarmth / 50);
+    gl.uniform1f(u2('uAutoBlemish'), rt.autoBlemish / 100);
+
+    const blemishes = rt.blemishes.slice(0, 24);
+    gl.uniform1i(u2('uBlemishCount'), blemishes.length);
+    const blemishFlat = new Float32Array(24 * 3);
+    blemishes.forEach((b, i) => {
+      blemishFlat[i * 3 + 0] = b.x;
+      blemishFlat[i * 3 + 1] = 1.0 - b.y;
+      blemishFlat[i * 3 + 2] = b.radius;
+    });
+    gl.uniform3fv(u2('uBlemishes'), blemishFlat);
+
+    gl.uniform1f(u2('uUnderEye'), rt.underEyeBrighten / 100);
+    gl.uniform1f(u2('uEyeClarity'), rt.eyeClarity / 100);
+    gl.uniform1f(u2('uTeethWhiten'), rt.teethWhiten / 100);
+
+    const lipRgb = hexToRgbUnit(rt.lipstickColor);
+    const blushRgb = hexToRgbUnit(rt.blushColor);
+    const shadowRgb = hexToRgbUnit(rt.eyeshadowColor);
+    gl.uniform3f(u2('uLipColor'), lipRgb[0], lipRgb[1], lipRgb[2]);
+    gl.uniform1f(u2('uLipAmount'), rt.lipstickAmount / 100);
+    gl.uniform1f(u2('uLipGloss'), rt.lipGloss / 100);
+    gl.uniform3f(u2('uBlushColor'), blushRgb[0], blushRgb[1], blushRgb[2]);
+    gl.uniform1f(u2('uBlushAmount'), rt.blushAmount / 100);
+    gl.uniform3f(u2('uEyeshadowColor'), shadowRgb[0], shadowRgb[1], shadowRgb[2]);
+    gl.uniform1f(u2('uEyeshadowAmount'), rt.eyeshadowAmount / 100);
+    gl.uniform1f(u2('uEyelinerAmount'), rt.eyelinerAmount / 100);
+    gl.uniform1f(u2('uHighlighterAmount'), rt.highlighterAmount / 100);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

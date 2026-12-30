@@ -137,7 +137,9 @@ function buildAppMenu() {
         { label: 'Develop', accelerator: '3', click: () => send('menu:tab', 'develop') },
         { label: 'Color', accelerator: '4', click: () => send('menu:tab', 'color') },
         { label: 'Effects', accelerator: '5', click: () => send('menu:tab', 'effects') },
-        { label: 'Crop & Transform', accelerator: '6', click: () => send('menu:tab', 'crop') },
+        { label: 'Face Retouch & Makeup', accelerator: '6', click: () => send('menu:tab', 'retouch') },
+        { label: 'Saved Presets', accelerator: '7', click: () => send('menu:tab', 'presets') },
+        { label: 'Crop & Transform', accelerator: '8', click: () => send('menu:tab', 'crop') },
         { type: 'separator' },
         {
           label: 'Auto Develop',

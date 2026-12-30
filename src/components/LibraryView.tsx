@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Star, Flag, FolderPlus, Copy, CheckCircle2, Sparkles } from 'lucide-react';
+import {
+  Star,
+  Flag,
+  FolderPlus,
+  Copy,
+  CheckCircle2,
+  Sparkles,
+  CheckSquare,
+  Square,
+  Layers,
+  Wand2,
+} from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
 interface LibraryViewProps {
@@ -9,6 +20,8 @@ interface LibraryViewProps {
 export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
   const photos = useEditorStore((s) => s.photos);
   const activePhotoId = useEditorStore((s) => s.activePhotoId);
+  const selectedPhotoIds = useEditorStore((s) => s.selectedPhotoIds);
+  const presets = useEditorStore((s) => s.presets);
   const setActivePhoto = useEditorStore((s) => s.setActivePhoto);
   const setActiveTab = useEditorStore((s) => s.setActiveTab);
   const setRating = useEditorStore((s) => s.setRating);
@@ -16,10 +29,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
   const copyEdits = useEditorStore((s) => s.copyEdits);
   const pasteEdits = useEditorStore((s) => s.pasteEdits);
   const copiedEdits = useEditorStore((s) => s.copiedEdits);
+  const toggleSelectPhoto = useEditorStore((s) => s.toggleSelectPhoto);
+  const selectAllPhotos = useEditorStore((s) => s.selectAllPhotos);
+  const clearPhotoSelection = useEditorStore((s) => s.clearPhotoSelection);
+  const applyPresetToBatch = useEditorStore((s) => s.applyPresetToBatch);
+  const batchAutoDevelop = useEditorStore((s) => s.batchAutoDevelop);
 
   const [room, setRoom] = useState<'browse' | 'pick' | 'match'>('browse');
   const [minRating, setMinRating] = useState(0);
   const [flagFilter, setFlagFilter] = useState<'all' | 'pick' | 'reject'>('all');
+  const [batchPresetId, setBatchPresetId] = useState<string>(presets[0]?.id ?? '');
 
   const filtered = photos.filter((p) => {
     if (p.rating < minRating) return false;
@@ -28,11 +47,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
   });
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0];
+  const allSelected = photos.length > 0 && selectedPhotoIds.length === photos.length;
 
   return (
     <div className="flex-1 bg-[#0b0b0d] flex flex-col overflow-hidden">
-      {/* Library Header Bar (Browse | Pick | Match like Chromogen!) */}
-      <div className="h-12 border-b border-white/[0.06] px-5 flex items-center justify-between bg-[#111114]">
+      {/* Library Header Bar */}
+      <div className="h-12 border-b border-white/[0.06] px-5 flex items-center justify-between bg-[#111114] gap-3">
         <div className="flex items-center gap-3">
           <div className="flex items-center bg-[#09090b] p-0.5 rounded-lg border border-white/[0.06]">
             {(['browse', 'pick', 'match'] as const).map((r) => (
@@ -48,7 +68,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+          <button
+            onClick={() => (allSelected ? clearPhotoSelection() : selectAllPhotos())}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200"
+          >
+            {allSelected ? (
+              <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Square className="w-3.5 h-3.5 text-zinc-400" />
+            )}
+            {allSelected ? 'Deselect All' : 'Select All'}
+          </button>
+
+          <div className="hidden lg:flex items-center gap-1.5 text-[11px] text-zinc-400">
             <span>Rating ≥</span>
             {[0, 3, 4, 5].map((r) => (
               <button
@@ -65,7 +97,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
             ))}
           </div>
 
-          <div className="flex items-center gap-1 text-[11px]">
+          <div className="hidden xl:flex items-center gap-1 text-[11px]">
             {(['all', 'pick', 'reject'] as const).map((f) => (
               <button
                 key={f}
@@ -94,7 +126,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
               onClick={pasteEdits}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] bg-amber-400/20 border border-amber-400/40 text-amber-200 hover:bg-amber-400/30"
             >
-              <Sparkles className="w-3.5 h-3.5" /> Paste Look to Selected
+              <Sparkles className="w-3.5 h-3.5" /> Paste Look
             </button>
           )}
           <button
@@ -105,6 +137,54 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
           </button>
         </div>
       </div>
+
+      {/* Batch Edit with Preset Bar (visible whenever 1+ photos are selected!) */}
+      {selectedPhotoIds.length > 0 && (
+        <div className="px-5 py-2.5 bg-gradient-to-r from-amber-500/15 via-[#18181e] to-[#18181e] border-b border-amber-400/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-black text-[11px] font-bold">
+              {selectedPhotoIds.length} Selected
+            </span>
+            <span className="text-xs text-zinc-200 font-medium flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-amber-400" />
+              Batch Edit with Preset:
+            </span>
+            <select
+              value={batchPresetId || presets[0]?.id || ''}
+              onChange={(e) => setBatchPresetId(e.target.value)}
+              className="bg-[#0e0e12] border border-white/[0.14] rounded-lg px-2.5 py-1 text-xs text-zinc-100 focus:outline-none focus:border-amber-400"
+            >
+              {presets.map((pr) => (
+                <option key={pr.id} value={pr.id}>
+                  {pr.name} ({pr.category})
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => applyPresetToBatch(batchPresetId || presets[0]?.id)}
+              className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black text-xs font-semibold transition-colors flex items-center gap-1.5"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              Apply Preset to {selectedPhotoIds.length} Photo{selectedPhotoIds.length > 1 ? 's' : ''}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => batchAutoDevelop()}
+              className="px-2.5 py-1 rounded-lg bg-[#23232b] hover:bg-[#2d2d37] border border-white/[0.08] text-xs text-zinc-200"
+            >
+              Batch Auto Develop
+            </button>
+            <button
+              onClick={clearPhotoSelection}
+              className="px-2.5 py-1 rounded-lg text-xs text-zinc-400 hover:text-white"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Room Content */}
       {room === 'pick' && activePhoto ? (
@@ -136,37 +216,50 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
               Pick
             </button>
             <button
-              onClick={() => setActiveTab('film')}
+              onClick={() => setActiveTab('retouch')}
               className="px-3 py-1 rounded-full text-xs font-semibold bg-zinc-100 text-black hover:bg-white"
             >
-              Develop in Darkroom →
+              Open in Retouch →
             </button>
           </div>
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto p-6">
           {room === 'match' && (
-            <div className="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-center justify-between">
-              <span>
-                <strong>Match Room:</strong> Select a reference photo, click <strong>Copy Look</strong>, then select any other photo and click <strong>Paste Look</strong> to match its film stock, exposure, and grading across the whole roll.
-              </span>
+            <div className="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200">
+              <strong>Match & Batch Room:</strong> Centang beberapa foto di pojok kiri atas kartu (atau klik <strong>Select All</strong>), lalu pilih Preset untuk langsung mengedit seluruh foto sekaligus.
             </div>
           )}
 
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             {filtered.map((p) => {
-              const selected = p.id === activePhotoId;
+              const isActive = p.id === activePhotoId;
+              const isChecked = selectedPhotoIds.includes(p.id);
+              const hasRetouch =
+                p.edits.retouch.skinSmooth > 0 ||
+                p.edits.retouch.autoBlemish > 0 ||
+                p.edits.retouch.lipstickAmount > 0 ||
+                p.edits.retouch.blushAmount > 0;
+
               return (
                 <div
                   key={p.id}
-                  onClick={() => setActivePhoto(p.id)}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                      toggleSelectPhoto(p.id);
+                    } else {
+                      setActivePhoto(p.id);
+                    }
+                  }}
                   onDoubleClick={() => {
                     setActivePhoto(p.id);
-                    setActiveTab('film');
+                    setActiveTab('retouch');
                   }}
                   className={`group rounded-xl overflow-hidden border transition-all cursor-pointer bg-[#141418] ${
-                    selected
-                      ? 'border-amber-400 ring-2 ring-amber-400/30'
+                    isChecked
+                      ? 'border-amber-400 ring-2 ring-amber-400/40'
+                      : isActive
+                      ? 'border-white/40 ring-1 ring-white/20'
                       : 'border-white/[0.07] hover:border-white/20'
                   }`}
                 >
@@ -176,9 +269,33 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onOpenFiles }) => {
                       alt={p.name}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur text-[10px] font-mono text-amber-300">
-                      {p.edits.film.stockId.toUpperCase()}
+                    {/* Multi-select Checkbox */}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelectPhoto(p.id);
+                      }}
+                      title="Select for batch preset edit"
+                      className={`absolute top-2 left-2 w-5 h-5 rounded flex items-center justify-center border transition-colors ${
+                        isChecked
+                          ? 'bg-amber-400 border-amber-300 text-black'
+                          : 'bg-black/60 border-white/30 text-transparent hover:border-white'
+                      }`}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                    </button>
+
+                    <div className="absolute bottom-2 left-2 flex items-center gap-1">
+                      <span className="px-1.5 py-0.5 rounded bg-black/75 backdrop-blur text-[9.5px] font-mono text-amber-300">
+                        {p.edits.film.stockId.toUpperCase()}
+                      </span>
+                      {hasRetouch && (
+                        <span className="px-1.5 py-0.5 rounded bg-pink-500/80 backdrop-blur text-[9.5px] font-semibold text-white">
+                          RETOUCH
+                        </span>
+                      )}
                     </div>
+
                     {p.flag === 'pick' && (
                       <div className="absolute top-2 right-2 text-emerald-400">
                         <CheckCircle2 className="w-4 h-4 fill-black/70" />

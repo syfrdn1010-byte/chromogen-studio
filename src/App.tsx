@@ -7,6 +7,8 @@ import { FilmStockPanel } from './components/panels/FilmStockPanel';
 import { DevelopPanel } from './components/panels/DevelopPanel';
 import { ColorPanel } from './components/panels/ColorPanel';
 import { EffectsPanel } from './components/panels/EffectsPanel';
+import { RetouchPanel } from './components/panels/RetouchPanel';
+import { PresetsPanel } from './components/panels/PresetsPanel';
 import { CropPanel } from './components/panels/CropPanel';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { ExportModal } from './components/ExportModal';
@@ -176,7 +178,9 @@ export function App() {
         else if (e.key === '3') setActiveTab('develop');
         else if (e.key === '4') setActiveTab('color');
         else if (e.key === '5') setActiveTab('effects');
-        else if (e.key === '6') setActiveTab('crop');
+        else if (e.key === '6') setActiveTab('retouch');
+        else if (e.key === '7') setActiveTab('presets');
+        else if (e.key === '8') setActiveTab('crop');
       }
     };
 
@@ -258,6 +262,8 @@ export function App() {
               {activeTab === 'develop' && <DevelopPanel histogram={histogram} />}
               {activeTab === 'color' && <ColorPanel />}
               {activeTab === 'effects' && <EffectsPanel />}
+              {activeTab === 'retouch' && <RetouchPanel />}
+              {activeTab === 'presets' && <PresetsPanel />}
               {activeTab === 'crop' && <CropPanel />}
             </aside>
           </>

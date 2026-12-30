@@ -457,8 +457,52 @@ uniform float uVignetteMid;
 uniform float uVignetteFeather;
 uniform float uVhsScanlines;
 
+// Face & Skin Retouch + Makeup Studio
+uniform float uRetouchEnabled;
+uniform vec4 uFaceRegion; // (cx, cy, rx, ry) in GL UV (y=0 bottom, y=1 top)
+uniform float uShowSkinMask;
+uniform float uSkinSmooth;
+uniform float uTexturePreserve;
+uniform float uPreserveMakeup;
+uniform float uEvenSkinTone;
+uniform float uSkinWarmth;
+uniform float uAutoBlemish;
+uniform int uBlemishCount;
+uniform vec3 uBlemishes[24]; // (x, y, radius) in GL UV
+uniform float uUnderEye;
+uniform float uEyeClarity;
+uniform float uTeethWhiten;
+uniform vec3 uLipColor;
+uniform float uLipAmount;
+uniform float uLipGloss;
+uniform vec3 uBlushColor;
+uniform float uBlushAmount;
+uniform vec3 uEyeshadowColor;
+uniform float uEyeshadowAmount;
+uniform float uEyelinerAmount;
+uniform float uHighlighterAmount;
+
 float luma(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Smooth YCbCr + saturation skin-tone probability (0..1)
+float skinProbability(vec3 c) {
+  float r = c.r * 255.0;
+  float g = c.g * 255.0;
+  float b = c.b * 255.0;
+  float cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+  float cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+  float maxC = max(c.r, max(c.g, c.b));
+  float minC = min(c.r, min(c.g, c.b));
+  float sat = maxC > 0.001 ? (maxC - minC) / maxC : 0.0;
+  float y = luma(c);
+  float cbW = smoothstep(74.0, 86.0, cb) * (1.0 - smoothstep(120.0, 130.0, cb));
+  float crW = smoothstep(132.0, 141.0, cr) * (1.0 - smoothstep(168.0, 179.0, cr));
+  float satW = smoothstep(0.14, 0.22, sat) * (1.0 - smoothstep(0.65, 0.80, sat));
+  float lumW = smoothstep(0.14, 0.24, y) * (1.0 - smoothstep(0.82, 0.92, y));
+  float rgbW = smoothstep(0.02, 0.06, c.r - c.g) * smoothstep(0.03, 0.09, c.r - c.b);
+  return clamp(cbW * crW * satW * lumW * rgbW, 0.0, 1.0);
 }
 
 float hash12(vec2 p) {
@@ -518,6 +562,190 @@ void main() {
       wSum += w;
     }
     col = mix(col, sum / wSum, uAiDenoise * 0.85);
+  }
+
+  // 1B. FACE & SKIN RETOUCH + BLEMISH HEAL + PRESERVE MAKEUP + MAKEUP STUDIO
+  if (uRetouchEnabled > 0.5) {
+    // Manual Spot Heal (click-to-remove pimples/acne)
+    for (int i = 0; i < 24; i++) {
+      if (i >= uBlemishCount) break;
+      vec3 spot = uBlemishes[i];
+      float aspect = uResolution.x / max(uResolution.y, 1.0);
+      vec2 d = vUv - spot.xy;
+      d.x *= aspect;
+      float dist = length(d);
+      if (dist < spot.z * 1.4) {
+        float w = smoothstep(spot.z * 1.35, spot.z * 0.25, dist);
+        // Sample clean surrounding skin ring at 1.45x spot radius
+        vec3 patchSum = vec3(0.0);
+        for (int k = 0; k < 8; k++) {
+          float ang = float(k) * 0.785398;
+          vec2 off = vec2(cos(ang) / aspect, sin(ang)) * (spot.z * 1.45);
+          patchSum += sampleP1(spot.xy + off);
+        }
+        vec3 cleanSkin = patchSum / 8.0;
+        // Blend subtle local texture so healed spot looks natural
+        col = mix(col, cleanSkin, w * 0.94);
+      }
+    }
+
+    // Face-localized skin mask
+    vec2 fDelta = (vUv - uFaceRegion.xy) / max(uFaceRegion.zw, vec2(0.03));
+    float faceEllip = 1.0 - smoothstep(0.65, 1.25, length(fDelta));
+    float skinP = skinProbability(col);
+    // Combine face-priority skin mask + gentle neck/body skin continuity
+    float skinMask = clamp(skinP * (0.35 + 0.65 * faceEllip), 0.0, 1.0);
+
+    // Preserve Makeup Protection Mask (protects saturated lips/blush, dark eyeliner/lashes/brows)
+    float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+    float yVal = luma(col);
+    // Detect eyes/brows region (upper face) & lips region (lower face)
+    float eyeBand = exp(-pow((fDelta.y - 0.16) / 0.22, 2.0)) * exp(-pow((abs(fDelta.x) - 0.34) / 0.24, 2.0));
+    float lipZone = exp(-pow((fDelta.y + 0.42) / 0.15, 2.0)) * exp(-pow(fDelta.x / 0.28, 2.0));
+    float makeupFeatures = clamp(
+      smoothstep(0.28, 0.52, chroma) * 0.85 +
+      (1.0 - smoothstep(0.14, 0.32, yVal)) * 0.9 +
+      eyeBand * 0.7 +
+      lipZone * 0.85,
+      0.0,
+      1.0
+    );
+    float retouchMask = skinMask * (1.0 - makeupFeatures * uPreserveMakeup);
+
+    // Frequency-Separation Skin Smoothing & Auto Blemish Suppression
+    if (retouchMask > 0.01 && (uSkinSmooth > 0.01 || uAutoBlemish > 0.01 || uEvenSkinTone > 0.01)) {
+      vec3 smoothSum = col;
+      float wTot = 1.0;
+      vec3 ringSum = vec3(0.0);
+      float sigma = 0.07 + uSkinSmooth * 0.11;
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.785398;
+        vec2 o1 = vec2(cos(a), sin(a)) * texel * (2.5 + uSkinSmooth * 3.5);
+        vec2 o2 = vec2(cos(a + 0.39), sin(a + 0.39)) * texel * (5.5 + uSkinSmooth * 5.0);
+        vec3 s1 = sampleP1(vUv + o1);
+        vec3 s2 = sampleP1(vUv + o2);
+        ringSum += s2;
+        float w1 = exp(-dot(s1 - col, s1 - col) / (2.0 * sigma * sigma));
+        float w2 = exp(-dot(s2 - col, s2 - col) / (2.0 * sigma * sigma)) * 0.65;
+        smoothSum += s1 * w1 + s2 * w2;
+        wTot += w1 + w2;
+      }
+      vec3 lowFreq = smoothSum / wTot;
+      vec3 ringAvg = ringSum / 8.0;
+
+      // Auto Blemish Removal: suppress localized reddish or dark acne spots vs local skin ring
+      if (uAutoBlemish > 0.01) {
+        float redness = (col.r - col.g) - (ringAvg.r - ringAvg.g);
+        float darkness = luma(ringAvg) - luma(col);
+        float spotScore = clamp(smoothstep(0.025, 0.09, redness) + smoothstep(0.04, 0.14, darkness), 0.0, 1.0);
+        col = mix(col, ringAvg, spotScore * uAutoBlemish * retouchMask * 0.88);
+      }
+
+      // Frequency Separation: blend smoothed skin while re-injecting micro pore texture
+      if (uSkinSmooth > 0.01) {
+        vec3 highFreq = col - lowFreq;
+        vec3 smoothed = lowFreq + highFreq * (0.12 + uTexturePreserve * 0.42);
+        col = mix(col, smoothed, uSkinSmooth * retouchMask * 0.88);
+      }
+
+      // Even Skin Tone (reduces redness/blotchiness)
+      if (uEvenSkinTone > 0.01) {
+        vec3 balanced = mix(col, ringAvg, 0.45);
+        // Calm excess red cast on skin
+        float excessRed = max(0.0, (balanced.r - balanced.g) - 0.14);
+        balanced.r -= excessRed * 0.25 * uEvenSkinTone;
+        balanced.g += excessRed * 0.08 * uEvenSkinTone;
+        col = mix(col, balanced, uEvenSkinTone * retouchMask * 0.65);
+      }
+    }
+
+    // Skin Warmth / Glow
+    if (abs(uSkinWarmth) > 0.01 && skinMask > 0.01) {
+      vec3 warmCol = col;
+      warmCol.r *= 1.0 + uSkinWarmth * 0.14;
+      warmCol.g *= 1.0 + uSkinWarmth * 0.04;
+      warmCol.b *= 1.0 - uSkinWarmth * 0.12;
+      col = mix(col, clamp(warmCol, 0.0, 1.0), skinMask * 0.8);
+    }
+
+    // Under-Eye Brighten
+    if (uUnderEye > 0.01) {
+      float underL = exp(-pow((fDelta.x + 0.34) / 0.22, 2.0) - pow((fDelta.y - 0.02) / 0.13, 2.0));
+      float underR = exp(-pow((fDelta.x - 0.34) / 0.22, 2.0) - pow((fDelta.y - 0.02) / 0.13, 2.0));
+      float underMask = clamp((underL + underR) * skinP, 0.0, 1.0);
+      col = mix(col, col * 1.18 + vec3(0.04, 0.035, 0.03), underMask * uUnderEye * 0.65);
+    }
+
+    // Eye Clarity / Catchlight
+    if (uEyeClarity > 0.01 && eyeBand > 0.05) {
+      vec3 blurE = (sampleP1(vUv + vec2(texel.x, 0.0) * 1.5) + sampleP1(vUv - vec2(texel.x, 0.0) * 1.5)) * 0.5;
+      vec3 crisp = clamp(col + (col - blurE) * 1.8 * uEyeClarity, 0.0, 1.0);
+      crisp = mix(crisp, crisp * 1.1, smoothstep(0.55, 0.95, luma(crisp)) * uEyeClarity * 0.5);
+      col = mix(col, crisp, eyeBand * 0.85);
+    }
+
+    // Teeth Whiten (bright low-saturation pixels inside mouth zone)
+    if (uTeethWhiten > 0.01 && lipZone > 0.05) {
+      float teethMask = lipZone * smoothstep(0.45, 0.72, luma(col)) * (1.0 - smoothstep(0.12, 0.28, chroma));
+      vec3 whiteTeeth = mix(vec3(luma(col) * 1.1), col, 0.25);
+      col = mix(col, clamp(whiteTeeth, 0.0, 1.0), teethMask * uTeethWhiten * 0.85);
+    }
+
+    // === MAKEUP STUDIO ===
+    // 1. Lipstick & Lip Gloss
+    if (uLipAmount > 0.01 || uLipGloss > 0.01) {
+      // Narrow lip-chrominance weighting inside lipZone
+      float lipRed = smoothstep(0.02, 0.14, col.r - col.g);
+      float lipMask = clamp(lipZone * (0.45 + 0.55 * lipRed), 0.0, 1.0);
+      if (uLipAmount > 0.01) {
+        vec3 tinted = mix(col * (0.45 + uLipColor * 0.75), uLipColor * (0.35 + luma(col) * 0.9), 0.55);
+        col = mix(col, clamp(tinted, 0.0, 1.0), lipMask * uLipAmount * 0.78);
+      }
+      if (uLipGloss > 0.01) {
+        float glossSpec = smoothstep(0.42, 0.82, luma(col)) * lipMask;
+        col = clamp(col + vec3(0.28, 0.25, 0.26) * glossSpec * uLipGloss, 0.0, 1.0);
+      }
+    }
+
+    // 2. Blush (Cheeks)
+    if (uBlushAmount > 0.01) {
+      float cheekL = exp(-pow((fDelta.x + 0.52) / 0.32, 2.0) - pow((fDelta.y + 0.10) / 0.26, 2.0));
+      float cheekR = exp(-pow((fDelta.x - 0.52) / 0.32, 2.0) - pow((fDelta.y + 0.10) / 0.26, 2.0));
+      float blushMask = clamp((cheekL + cheekR) * skinP, 0.0, 1.0);
+      vec3 blushed = mix(col, col * (0.65 + uBlushColor * 0.55) + uBlushColor * 0.12, 0.75);
+      col = mix(col, clamp(blushed, 0.0, 1.0), blushMask * uBlushAmount * 0.65);
+    }
+
+    // 3. Eyeshadow & Eyeliner
+    if (uEyeshadowAmount > 0.01) {
+      float lidL = exp(-pow((fDelta.x + 0.35) / 0.22, 2.0) - pow((fDelta.y - 0.24) / 0.11, 2.0));
+      float lidR = exp(-pow((fDelta.x - 0.35) / 0.22, 2.0) - pow((fDelta.y - 0.24) / 0.11, 2.0));
+      float lidMask = clamp((lidL + lidR) * (0.4 + 0.6 * skinP), 0.0, 1.0);
+      vec3 shaded = col * (0.5 + uEyeshadowColor * 0.65);
+      col = mix(col, clamp(shaded, 0.0, 1.0), lidMask * uEyeshadowAmount * 0.72);
+    }
+    if (uEyelinerAmount > 0.01) {
+      float lashL = exp(-pow((fDelta.x + 0.35) / 0.19, 2.0) - pow((fDelta.y - 0.18) / 0.045, 2.0));
+      float lashR = exp(-pow((fDelta.x - 0.35) / 0.19, 2.0) - pow((fDelta.y - 0.18) / 0.045, 2.0));
+      float darkEdge = 1.0 - smoothstep(0.15, 0.45, luma(col));
+      float linerMask = clamp((lashL + lashR) * (0.35 + 0.65 * darkEdge), 0.0, 1.0);
+      col = mix(col, col * 0.38, linerMask * uEyelinerAmount * 0.8);
+    }
+
+    // 4. Highlighter (Cheekbone top + Nose Bridge)
+    if (uHighlighterAmount > 0.01) {
+      float hiL = exp(-pow((fDelta.x + 0.50) / 0.22, 2.0) - pow((fDelta.y + 0.01) / 0.12, 2.0));
+      float hiR = exp(-pow((fDelta.x - 0.50) / 0.22, 2.0) - pow((fDelta.y + 0.01) / 0.12, 2.0));
+      float nose = exp(-pow(fDelta.x / 0.09, 2.0) - pow((fDelta.y + 0.05) / 0.24, 2.0));
+      float hiMask = clamp((hiL + hiR + nose * 0.85) * skinP, 0.0, 1.0);
+      col = clamp(col + vec3(0.24, 0.21, 0.18) * hiMask * uHighlighterAmount * 0.6, 0.0, 1.0);
+    }
+
+    // Show Detected Skin Mask Overlay (Teal = skin retouch zone, Rose = preserved makeup)
+    if (uShowSkinMask > 0.5) {
+      col = mix(col, vec3(0.12, 0.82, 0.78), retouchMask * 0.42);
+      col = mix(col, vec3(0.96, 0.34, 0.62), skinMask * makeupFeatures * uPreserveMakeup * 0.48);
+    }
   }
 
   // 2. Detail / Acutance / Lens Sharpen

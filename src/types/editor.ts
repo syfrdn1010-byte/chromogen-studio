@@ -1,4 +1,4 @@
-export type InspectorTab = 'library' | 'film' | 'develop' | 'color' | 'effects' | 'crop';
+export type InspectorTab = 'library' | 'film' | 'develop' | 'color' | 'effects' | 'retouch' | 'presets' | 'crop';
 
 export type FilmStockId =
   | 'neutral'
@@ -204,11 +204,74 @@ export interface CropSettings {
   offsetY: number; // -0.5..0.5
 }
 
+export interface BlemishSpot {
+  id: string;
+  x: number; // normalized 0..1
+  y: number; // normalized 0..1
+  radius: number; // normalized 0.005..0.05
+}
+
+export interface FaceRegion {
+  cx: number; // 0..1
+  cy: number; // 0..1
+  rx: number; // 0.05..0.4
+  ry: number; // 0.05..0.45
+}
+
+export interface RetouchSettings {
+  enabled: boolean;
+  faceDetected: boolean;
+  faceRegion: FaceRegion;
+  showSkinMask: boolean;
+  showFaceGuides: boolean;
+  // Skin & Blemish Retouch
+  skinSmooth: number; // 0..100 (frequency separation)
+  texturePreserve: number; // 0..100 (keeps natural pores)
+  preserveMakeup: boolean;
+  preserveMakeupStrength: number; // 0..100
+  evenSkinTone: number; // 0..100
+  skinWarmth: number; // -50..50
+  autoBlemish: number; // 0..100 (auto acne/spot suppression in skin)
+  blemishes: BlemishSpot[]; // manual click-to-heal spots
+  underEyeBrighten: number; // 0..100
+  eyeClarity: number; // 0..100
+  teethWhiten: number; // 0..100
+  // Makeup Studio
+  lipstickColor: string;
+  lipstickAmount: number; // 0..100
+  lipGloss: number; // 0..100
+  blushColor: string;
+  blushAmount: number; // 0..100
+  eyeshadowColor: string;
+  eyeshadowAmount: number; // 0..100
+  eyelinerAmount: number; // 0..100
+  highlighterAmount: number; // 0..100
+}
+
+export interface PresetModules {
+  film: boolean;
+  develop: boolean;
+  color: boolean;
+  effects: boolean;
+  retouch: boolean;
+}
+
+export interface SavedPreset {
+  id: string;
+  name: string;
+  category: 'Portrait' | 'Film' | 'Editorial' | 'Makeup' | 'Custom';
+  createdAt: number;
+  isBuiltIn?: boolean;
+  modules: PresetModules;
+  edits: EditState;
+}
+
 export interface EditState {
   film: FilmSettings;
   develop: DevelopSettings;
   color: ColorSettings;
   effects: EffectsSettings;
+  retouch: RetouchSettings;
   crop: CropSettings;
 }
 

@@ -17,6 +17,8 @@ import {
   Wand2,
   Crop,
   PanelBottom,
+  ScanFace,
+  Bookmark,
 } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 import { InspectorTab } from '../types/editor';
@@ -32,7 +34,9 @@ const NAV_TABS: Array<{ id: InspectorTab; label: string; shortcut: string; icon:
   { id: 'develop', label: 'Develop', shortcut: '3', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
   { id: 'color', label: 'Color', shortcut: '4', icon: <Palette className="w-3.5 h-3.5" /> },
   { id: 'effects', label: 'Effects', shortcut: '5', icon: <Wand2 className="w-3.5 h-3.5" /> },
-  { id: 'crop', label: 'Crop', shortcut: '6', icon: <Crop className="w-3.5 h-3.5" /> },
+  { id: 'retouch', label: 'Retouch', shortcut: '6', icon: <ScanFace className="w-3.5 h-3.5" /> },
+  { id: 'presets', label: 'Presets', shortcut: '7', icon: <Bookmark className="w-3.5 h-3.5" /> },
+  { id: 'crop', label: 'Crop', shortcut: '8', icon: <Crop className="w-3.5 h-3.5" /> },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({ onOpenFiles, onSaveSidecar }) => {
